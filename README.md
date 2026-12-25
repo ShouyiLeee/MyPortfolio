@@ -1,36 +1,48 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DT Le Truong: portfolio
 
-## Getting Started
+Live at [dt-shouyilee.vercel.app](https://dt-shouyilee.vercel.app). The page is one continuous flight: scrolling moves a ship from a home world past seven other stops, one for each section and project.
 
-First, run the development server:
+## Run it
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev     # http://localhost:3000
+npm run build
+npm run lint
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Pushing to `main` deploys to Vercel.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Where things live
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Path | What it does |
+| --- | --- |
+| `lib/content.ts` | Text, links and projects. Start here to edit the page. |
+| `app/globals.css` | Colours, type and layout |
+| `lib/scene/flight.ts` | Camera framing, sun direction and ship pose for each stop |
+| `lib/scene/worlds.ts` | Planet palettes and terrain settings |
+| `lib/scene/baker.ts` | Generates planet surfaces on the GPU at load |
+| `lib/scene/planet.ts`, `deep-space.ts` | Planet, atmosphere, ring, star and black hole shaders |
+| `lib/scene/post.ts` | Bloom, lens flare, motion blur, colour grading |
+| `lib/scene/engine.ts` | Render loop and quality tiers |
+| `tools/blender/build-ship.py` | Models the ship and bakes its textures |
 
-## Learn More
+To add a project, add an entry to `PROJECTS` and `STOPS` in `lib/content.ts` and a matching station in `lib/scene/flight.ts`. The page order and the station order must match.
 
-To learn more about Next.js, take a look at the following resources:
+## Performance
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- No planet textures are downloaded. The only 3D asset is `public/models/ship.glb`.
+- The 3D code loads after the text has painted.
+- The quality tier is picked from the GPU, and resolution adapts to the frame rate. Visitors can override it under Graphics in the header.
+- Without a usable GPU, or with Graphics set to Off, the page shows `public/still.webp`.
+- With reduced motion turned on, the flight becomes cuts between stops.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Add `#debug` to the URL to get the running engine as `window.flight` in the console.
 
-## Deploy on Vercel
+## Rebuild the ship
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+pip install "bpy==4.5.*" --extra-index-url https://download.blender.org/pypi/   # Python 3.11
+python tools/blender/build-ship.py out 2048
+npx @gltf-transform/cli optimize out/ship-raw.glb public/models/ship.glb --compress meshopt --texture-compress webp --texture-size 1024 --simplify false
+```
