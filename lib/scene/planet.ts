@@ -17,7 +17,8 @@ varying vec3 vWorld;
 uniform vec3 uCenter, uSun, uSunColour, uAmbient, uEmission, uCloudTint, uScatter;
 uniform float uRadius, uCloudSpin, uNight, uH, uDensity, uReveal;
 uniform mat3 uSpin;
-uniform vec3 uAxis;
+uniform vec3 uAxis, uPulseDir, uPulseColour;
+uniform float uPulse;
 uniform vec2 uRing;
 uniform samplerCube uColour, uNormal, uClouds;
 ${SPHERE}${CHAPMAN}${RING}
@@ -83,6 +84,14 @@ void main() {
   #endif
 
   col += emission;
+
+  /* Scan wave spreading from where the visitor clicked */
+  if (uPulse > 0.0) {
+    float front = uPulse * 3.3;
+    float away = acos(clamp(dot(d, uPulseDir), -1.0, 1.0)) - front;
+    float wave = exp(-away * away * 700.0) + 0.35 * exp(away * 5.0) * step(away, 0.0);
+    col += uPulseColour * wave * pow(1.0 - uPulse, 1.2) * (0.4 + 1.6 * dot(albedo, vec3(0.4)));
+  }
   gl_FragColor = vec4(col * uReveal, 1.0);
 }`;
 
@@ -134,7 +143,7 @@ const RING_FRAG = /* glsl */ `
 precision highp float;
 varying vec3 vWorld; varying vec3 vLocal;
 uniform vec3 uCenter, uSun, uSunColour, uAxis;
-uniform float uRadius, uReveal;
+uniform float uRadius, uReveal, uBand, uBandGain;
 uniform vec2 uRing;
 ${SPHERE}${RING}
 void main() {
@@ -156,6 +165,9 @@ void main() {
   tint = mix(tint, vec3(0.55, 0.6, 0.66), smoothstep(0.66, 0.9, t) * 0.6);
   vec3 col = tint * uSunColour * 0.34 * lit * grain * shadow + tint * 0.004;
   float a = clamp(d * 1.05, 0.0, 0.97);
+  /* One of six bands lights up with the matching skill group */
+  float band = smoothstep(0.085, 0.06, abs(t - uBand)) * uBandGain;
+  col = col * (1.0 - 0.55 * uBandGain) + vec3(1.0, 0.56, 0.02) * band * (0.35 + 0.65 * d) * grain * 2.8;
   gl_FragColor = vec4(col * a, a) * uReveal;
 }`;
 
@@ -170,6 +182,9 @@ export class Planet {
   private geometries: THREE.BufferGeometry[] = [];
   private angle = 0;
   private reveal = 0;
+  private turned = new THREE.Quaternion();
+  private momentum = new THREE.Vector2();
+  private bandTarget = -1;
   ready = false;
 
   constructor(spec: WorldSpec, radius: number, steps: number, startAngle = 0) {
@@ -186,6 +201,11 @@ export class Planet {
       uAmbient: { value: new THREE.Color(0.004, 0.006, 0.011) },
       uRadius: { value: radius },
       uReveal: { value: 0 },
+      uPulse: { value: 0 },
+      uPulseDir: { value: new THREE.Vector3(0, 1, 0) },
+      uPulseColour: { value: new THREE.Color(0.35, 0.8, 1).multiplyScalar(2.2) },
+      uBand: { value: 0.5 },
+      uBandGain: { value: 0 },
       uScatter: { value: new THREE.Vector3(...(atmo?.scatter ?? [0, 0, 0])) },
       uH: { value: atmo?.height ?? 0.01 },
       uDensity: { value: atmo?.density ?? 0 },
@@ -276,13 +296,52 @@ export class Planet {
     this.uniforms.uAmbient.value.setRGB(r, g, b);
   }
 
-  update(dt: number, sun: THREE.Vector3) {
+  get radius() {
+    return this.uniforms.uRadius.value;
+  }
+
+  /** Turns the globe about the camera's axes. Ringed worlds only spin, so bands stay in the ring plane. */
+  turn(x: number, y: number, camera: THREE.Camera) {
+    if (this.spec.rings) {
+      this.angle += x;
+      return;
+    }
+    this.turned.premultiply(ROT.setFromAxisAngle(AXIS.set(0, 1, 0).applyQuaternion(camera.quaternion), x));
+    this.turned.premultiply(ROT.setFromAxisAngle(AXIS.set(1, 0, 0).applyQuaternion(camera.quaternion), y)).normalize();
+  }
+
+  /** Radians per second left over when the visitor lets go. */
+  fling(x: number, y: number) {
+    this.momentum.set(x, y).clampLength(0, 7);
+  }
+
+  /** point: world position on the surface. */
+  pulse(point: THREE.Vector3) {
+    this.uniforms.uPulseDir.value.copy(point).sub(this.group.position).normalize().applyQuaternion(ROT.copy(this.spinQuat).invert());
+    this.uniforms.uPulse.value = 0.001;
+  }
+
+  /** index 0..5, or -1 for none. */
+  highlightBand(index: number) {
+    this.bandTarget = index;
+  }
+
+  update(dt: number, sun: THREE.Vector3, camera: THREE.Camera) {
+    if (this.momentum.lengthSq() > 1e-5) {
+      this.turn(this.momentum.x * dt, this.momentum.y * dt, camera);
+      this.momentum.multiplyScalar(Math.exp(-dt * 1.7));
+    }
+    const u = this.uniforms;
+    if (u.uPulse.value > 0) u.uPulse.value = u.uPulse.value + dt / 2.4 >= 1 ? 0 : u.uPulse.value + dt / 2.4;
+    const ease = 1 - Math.exp(-dt * 9);
+    if (this.bandTarget >= 0) u.uBand.value += (0.17 + this.bandTarget * 0.15 - u.uBand.value) * ease;
+    u.uBandGain.value += ((this.bandTarget >= 0 ? 1 : 0) - u.uBandGain.value) * ease;
     this.reveal = Math.min(1, this.reveal + dt * 1.4);
     this.uniforms.uReveal.value = this.reveal;
     this.uniforms.uSun.value.copy(sun);
     this.angle += dt * this.spec.spin;
     this.uniforms.uCloudSpin.value = -this.angle * 0.35;
-    this.spinQuat.setFromAxisAngle(UP, this.angle).premultiply(this.baseTilt);
+    this.spinQuat.setFromAxisAngle(UP, this.angle).premultiply(this.baseTilt).premultiply(this.turned);
     this.uniforms.uSpin.value.setFromMatrix4(TMP.makeRotationFromQuaternion(this.spinQuat));
   }
 
@@ -294,3 +353,5 @@ export class Planet {
 
 const UP = new THREE.Vector3(0, 1, 0);
 const TMP = new THREE.Matrix4();
+const ROT = new THREE.Quaternion();
+const AXIS = new THREE.Vector3();

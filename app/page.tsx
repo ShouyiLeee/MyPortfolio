@@ -22,6 +22,10 @@ export default function Home() {
               <a className="button" href="#chefgpt">See the projects</a>
               <a className="button button-quiet" href={GITHUB} target="_blank" rel="noopener noreferrer">GitHub</a>
             </div>
+            <p className="hint">
+              <span className="hint-mouse">Drag the planet, click the ship, or press → to fly on</span>
+              <span className="hint-touch">Swipe the planet sideways, or tap the ship</span>
+            </p>
           </div>
         </section>
 

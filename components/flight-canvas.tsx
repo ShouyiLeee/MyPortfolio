@@ -49,6 +49,7 @@ function Scene({ graphics }: { graphics: Graphics }) {
         reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
         getFlight: scroll.read,
         onReady: () => setStatus("live"),
+        onPlay: () => { document.documentElement.dataset.played = ""; },
       });
       if (process.env.NODE_ENV !== "production" || location.hash === "#debug") Object.assign(window, { flight: engine });
       await engine.start();
@@ -59,17 +60,31 @@ function Scene({ graphics }: { graphics: Graphics }) {
     });
     const lost = (event: Event) => { event.preventDefault(); if (!cancelled) setStatus("still"); };
     el.addEventListener("webglcontextlost", lost);
+    // Pointing at (or tapping) a skill group lights its band in the planet's rings.
+    let band = -1;
+    const onOver = (event: PointerEvent) => {
+      const group = (event.target as Element | null)?.closest?.<HTMLElement>("[data-band]");
+      const next = group ? Number(group.dataset.band) : -1;
+      if (next !== band) engine?.highlightBand((band = next));
+    };
+    document.addEventListener("pointerover", onOver, { passive: true });
     // One beat after first paint, so the text wins the race for bandwidth and CPU.
     const timer = setTimeout(run, 150);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      document.removeEventListener("pointerover", onOver);
       el.removeEventListener("webglcontextlost", lost);
       engine?.dispose();
       scroll.dispose();
     };
   }, [graphics]);
+
+  // Lets the page show hints only when there is a scene to play with.
+  useEffect(() => {
+    document.documentElement.dataset.scene = status;
+  }, [status]);
 
   return (
     <>

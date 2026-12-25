@@ -149,7 +149,7 @@ const HOLE_FRAG = /* glsl */ `
 precision highp float; precision highp int;
 varying vec3 vWorld; varying vec2 vQ;
 uniform vec3 uCenter, uAxis;
-uniform float uRs, uTime, uReveal;
+uniform float uRs, uTime, uReveal, uFlare;
 uniform samplerCube uSky;
 ${NOISE}
 vec3 starlight(vec3 d) {
@@ -207,7 +207,7 @@ void main() {
         float dop = sqrt(1.0 - dot(orbit, orbit)) / (1.0 + dot(orbit, normalize(v)));
         float t = clamp(pow(1.0 - x, 2.2) * 0.75 * dop, 0.0, 1.2);
         vec3 em = heat(t) * dens * pow(dop, 2.8) * (0.55 + 5.5 * pow(1.0 - x, 5.0));
-        col += through * em * 1.25;
+        col += through * em * (1.25 + uFlare * (0.15 + 1.1 * exp(-pow((x - (1.0 - uFlare)) * 5.0, 2.0))));
         through *= 1.0 - clamp(dens * 0.75, 0.0, 0.94);
       }
     }
@@ -233,6 +233,7 @@ export class BlackHole {
   private scene = new THREE.Scene();
   private buffer = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
   private reveal = 0;
+  private momentum = new THREE.Vector2();
 
   constructor(readonly rs: number, steps: number, private scale: number) {
     const plane = new THREE.PlaneGeometry(2, 2);
@@ -246,7 +247,7 @@ export class BlackHole {
       defines: { STEPS: steps, STEP_SCALE: (150 / steps).toFixed(2) },
       uniforms: {
         uZero: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uAxis: { value: new THREE.Vector3(0.26, 0.93, 0.27).normalize() },
-        uRs: { value: rs }, uTime: { value: 0 }, uSky: { value: null }, uReveal: { value: 0 },
+        uRs: { value: rs }, uTime: { value: 0 }, uSky: { value: null }, uReveal: { value: 0 }, uFlare: { value: 0 },
       },
       vertexShader: `varying vec3 vWorld; varying vec2 vQ; void main() { vQ = position.xy; vec4 w = modelMatrix * vec4(position, 1.0); vWorld = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: HOLE_FRAG,
@@ -267,6 +268,21 @@ export class BlackHole {
     this.tracer.material.uniforms.uSky.value = texture;
   }
 
+  /** Tips the accretion disc about the camera's axes. */
+  turn(x: number, y: number, camera: THREE.Camera) {
+    const axis = this.tracer.material.uniforms.uAxis.value as THREE.Vector3;
+    axis.applyAxisAngle(TURN.set(0, 0, 1).applyQuaternion(camera.quaternion), -x * 0.6);
+    axis.applyAxisAngle(TURN.set(1, 0, 0).applyQuaternion(camera.quaternion), y * 0.6).normalize();
+  }
+
+  fling(x: number, y: number) {
+    this.momentum.set(x, y).clampLength(0, 3);
+  }
+
+  flare() {
+    this.tracer.material.uniforms.uFlare.value = 1;
+  }
+
   resize(w: number, h: number) {
     this.buffer.setSize(Math.max(2, Math.round(w * this.scale)), Math.max(2, Math.round(h * this.scale)));
   }
@@ -280,12 +296,17 @@ export class BlackHole {
 
   render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, dt: number, time: number) {
     this.reveal = Math.min(1, this.reveal + dt);
+    if (this.momentum.lengthSq() > 1e-5) {
+      this.turn(this.momentum.x * dt, this.momentum.y * dt, camera);
+      this.momentum.multiplyScalar(Math.exp(-dt * 2.4));
+    }
     this.mesh.lookAt(camera.position);
     this.tracer.position.copy(this.mesh.position);
     this.tracer.quaternion.copy(this.mesh.quaternion);
     this.tracer.scale.copy(this.mesh.scale);
     const u = this.tracer.material.uniforms;
     u.uReveal.value = this.reveal;
+    u.uFlare.value = Math.max(0, u.uFlare.value - dt / 1.6);
     u.uTime.value = time;
     u.uCenter.value.copy(this.mesh.position);
     renderer.setRenderTarget(this.buffer);
@@ -302,3 +323,5 @@ export class BlackHole {
     this.buffer.dispose();
   }
 }
+
+const TURN = new THREE.Vector3();

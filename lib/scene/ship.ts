@@ -34,6 +34,8 @@ export class Ship {
   private roll = 0;
   private pitch = 0;
   private reveal = 0;
+  /** 0 at rest, otherwise progress through a barrel roll. */
+  private stunt = 0;
   loaded = false;
 
   constructor(scene: THREE.Scene, private renderer: THREE.WebGLRenderer, shadows: boolean) {
@@ -105,6 +107,10 @@ export class Ship {
     return rt;
   }
 
+  barrelRoll() {
+    if (!this.stunt) this.stunt = 0.001;
+  }
+
   update(dt: number, time: number, camera: THREE.Camera, offset: THREE.Vector3, quat: THREE.Quaternion, sun: THREE.Vector3, fill: THREE.Color, velocity: THREE.Vector3, calm: boolean) {
     if (!this.loaded) return;
     this.group.visible = true;
@@ -116,16 +122,26 @@ export class Ship {
     this.roll += (wantRoll - this.roll) * (1 - Math.exp(-dt * 3));
     this.pitch += (wantPitch - this.pitch) * (1 - Math.exp(-dt * 3));
 
+    let spin = 0, boost = 0;
+    if (this.stunt) {
+      this.stunt += dt / 1.25;
+      if (this.stunt >= 1) this.stunt = 0;
+      spin = this.stunt * this.stunt * (3 - 2 * this.stunt) * Math.PI * 2;
+      boost = Math.sin(Math.PI * this.stunt);
+    }
+
     // Fly in from behind the camera the first time.
     P.copy(offset);
     P.x += (1 - arrive) * -7; P.y += (1 - arrive) * -2.5; P.z += (1 - arrive) * 16;
     const bob = calm ? 0 : 1;
     P.y += Math.sin(time * 0.7) * 0.07 * bob;
     P.x += Math.sin(time * 0.43) * 0.05 * bob;
+    P.z -= boost * 2.2;
+    P.y += boost * 0.5;
     this.group.position.copy(P).applyQuaternion(camera.quaternion).add(camera.position);
     this.group.quaternion.copy(camera.quaternion).multiply(quat);
     this.group.scale.setScalar(0.52);
-    this.body.rotation.set(this.pitch + Math.sin(time * 0.61) * 0.014 * bob, 0, this.roll + Math.sin(time * 0.5) * 0.03 * bob);
+    this.body.rotation.set(this.pitch + Math.sin(time * 0.61) * 0.014 * bob, 0, this.roll + spin + Math.sin(time * 0.5) * 0.03 * bob);
 
     this.light.target.position.copy(this.group.position);
     this.light.position.copy(this.group.position).addScaledVector(sun, 7);
@@ -133,10 +149,10 @@ export class Ship {
     this.fill.color.copy(fill).multiplyScalar(0.8);
 
     this.plume.uniforms.uTime.value = calm ? 0 : time;
-    this.plume.uniforms.uPower.value = 0.8 + speed * 0.9 + (1 - arrive) * 0.8;
+    this.plume.uniforms.uPower.value = 0.8 + speed * 0.9 + (1 - arrive) * 0.8 + boost * 0.7;
     for (const m of this.plumes) {
       const r = m.userData.radius as number;
-      m.scale.set(r, r, 3.2 + speed * 7 + (1 - arrive) * 3);
+      m.scale.set(r, r, 3.2 + speed * 7 + (1 - arrive) * 3 + boost * 5);
     }
   }
 

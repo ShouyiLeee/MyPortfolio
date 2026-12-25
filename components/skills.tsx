@@ -24,8 +24,8 @@ export default function Skills() {
           I work mostly on RAG pipelines, multi-agent systems, LLM integration and computer vision, with LangGraph and Qdrant close at hand.
         </p>
         <dl className="loadout">
-          {GROUPS.map((group) => (
-            <div key={group.label} className="rise">
+          {GROUPS.map((group, i) => (
+            <div key={group.label} className="rise" data-band={i}>
               <dt>{group.label}</dt>
               <dd>
                 <ul>

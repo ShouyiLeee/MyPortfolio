@@ -2,6 +2,13 @@
 
 Live at [dt-shouyilee.vercel.app](https://dt-shouyilee.vercel.app). The page is one continuous flight: scrolling moves a ship from a home world past seven other stops, one for each section and project.
 
+## Things to play with
+
+- Drag a planet to spin it, or click it to send out a scan wave. Dragging the black hole tips its disc.
+- Click the ship for a barrel roll.
+- Point at a skill group to light its band in the planet's rings.
+- Use the left and right arrow keys to fly between stops.
+
 ## Run it
 
 ```bash

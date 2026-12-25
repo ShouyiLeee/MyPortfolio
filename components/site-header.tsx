@@ -47,6 +47,21 @@ export default function SiteHeader() {
   const [open, setOpen] = useState(false);
   const section = active >= 3 && active <= 6 ? "#chefgpt" : `#${STOPS[active].id}`;
 
+  // Left and right arrows fly to the neighbouring stop.
+  useEffect(() => {
+    const travel = (e: KeyboardEvent) => {
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if ((e.target as Element).closest?.("input, textarea, select")) return;
+      const stop = STOPS[active + step];
+      if (!stop) return;
+      e.preventDefault();
+      document.getElementById(stop.id)?.scrollIntoView();
+    };
+    addEventListener("keydown", travel);
+    return () => removeEventListener("keydown", travel);
+  }, [active]);
+
   useEffect(() => {
     if (!open) return;
     const close = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);

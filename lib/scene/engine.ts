@@ -36,6 +36,8 @@ export interface EngineOptions {
   /** Current scroll position expressed as station index + drift within it. */
   getFlight: () => { t: number; drift: number };
   onReady: () => void;
+  /** Called the first time the visitor plays with something in the scene. */
+  onPlay: () => void;
 }
 
 export class Engine {
@@ -57,6 +59,7 @@ export class Engine {
   private drift = 0;
   private velocity = new THREE.Vector3();
   private lastCamera = new THREE.Vector3();
+  private ray = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private pointerSmooth = new THREE.Vector2();
   private sun = new THREE.Vector3();
@@ -68,6 +71,8 @@ export class Engine {
   private lastActive = 0;
   private skipped = false;
   private snapFade = 1;
+  private grab: { target: Planet | BlackHole; scale: number; x: number; y: number; moved: number; at: number; vx: number; vy: number } | null = null;
+  private hover: PointerEvent | null = null;
   /** Resolution only adapts once baking is over, so loading hitches do not count. */
   private settled = false;
 
@@ -116,6 +121,10 @@ export class Engine {
   async start() {
     addEventListener("resize", this.resize);
     addEventListener("pointermove", this.onPointer, { passive: true });
+    addEventListener("pointerdown", this.onDown);
+    addEventListener("pointermove", this.onDrag, { passive: true });
+    addEventListener("pointerup", this.onUp);
+    addEventListener("pointercancel", this.onUp);
     addEventListener("scroll", this.onScroll, { passive: true });
     document.addEventListener("visibilitychange", this.onVisibility);
 
@@ -173,6 +182,80 @@ export class Engine {
     this.pointer.set((e.clientX / innerWidth) * 2 - 1, (e.clientY / innerHeight) * 2 - 1);
     this.lastActive = performance.now();
   };
+  /** What is under the pointer: the ship first, then the nearest world. */
+  private pick(e: PointerEvent): { ship: true } | { target: Planet | BlackHole; point: THREE.Vector3; scale: number } | null {
+    // Text and controls keep their normal behaviour.
+    if (!this.started || (e.target as Element | null)?.closest?.(".panel, .actions, .hero p, header, nav, footer, a, button")) return null;
+    const cam = this.camera;
+    const h = this.options.canvas.clientHeight || innerHeight;
+    this.ray.setFromCamera(P2.set((e.clientX / innerWidth) * 2 - 1, 1 - (e.clientY / h) * 2), cam);
+    BALL.set(this.ship.group.position, 1.75);
+    if (this.ship.loaded && this.ray.ray.intersectsSphere(BALL)) return { ship: true };
+    let best: { target: Planet | BlackHole; point: THREE.Vector3; scale: number } | null = null, near = Infinity;
+    const test = (target: Planet | BlackHole, centre: THREE.Vector3, radius: number) => {
+      const point = this.ray.ray.intersectSphere(BALL.set(centre, radius), new THREE.Vector3());
+      const distance = point?.distanceTo(cam.position) ?? Infinity;
+      if (!point || distance >= near) return;
+      near = distance;
+      // Radians per pixel, so the surface keeps up with the finger.
+      const pixels = (radius / centre.distanceTo(cam.position) / Math.tan(THREE.MathUtils.degToRad(FOV / 2))) * (h / 2);
+      best = { target, point, scale: 1 / Math.max(pixels, 60) };
+    };
+    for (const { planet } of this.worlds) if (planet.group.visible) test(planet, planet.group.position, planet.radius);
+    if (this.hole.mesh.visible) test(this.hole, this.hole.mesh.position, this.hole.rs * 4.5);
+    return best;
+  }
+
+  private onDown = (e: PointerEvent) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    const hit = this.pick(e);
+    if (!hit) return;
+    this.lastActive = performance.now();
+    this.options.onPlay();
+    if ("ship" in hit) return this.ship.barrelRoll();
+    hit.target.fling(0, 0);
+    this.grab = { target: hit.target, scale: hit.scale, x: e.clientX, y: e.clientY, moved: 0, at: performance.now(), vx: 0, vy: 0 };
+    document.body.classList.add("grabbing");
+  };
+
+  private onDrag = (e: PointerEvent) => {
+    const g = this.grab;
+    if (!g) {
+      if (e.pointerType !== "touch") this.hover = e;
+      return;
+    }
+    if (!e.isPrimary) return;
+    const now = performance.now(), dx = e.clientX - g.x, dy = e.clientY - g.y, dt = Math.max(now - g.at, 4) / 1000;
+    g.moved += Math.hypot(dx, dy);
+    g.target.turn(dx * g.scale, dy * g.scale, this.camera);
+    g.vx += ((dx * g.scale) / dt - g.vx) * 0.35;
+    g.vy += ((dy * g.scale) / dt - g.vy) * 0.35;
+    g.x = e.clientX; g.y = e.clientY; g.at = now;
+    this.lastActive = now;
+  };
+
+  private onUp = (e: PointerEvent) => {
+    const g = this.grab;
+    if (!g || !e.isPrimary) return;
+    this.grab = null;
+    this.hover = e;
+    document.body.classList.remove("grabbing");
+    if (e.type === "pointercancel") return; // the browser took over to scroll
+    if (g.moved < 6) {
+      if (g.target instanceof BlackHole) g.target.flare();
+      else {
+        const hit = this.pick(e);
+        if (hit && "point" in hit && hit.target === g.target) g.target.pulse(hit.point);
+      }
+    } else if (performance.now() - g.at < 120 && !this.options.reducedMotion) g.target.fling(g.vx, g.vy);
+  };
+
+  /** Lights the ring band for a skill group; -1 clears it. */
+  highlightBand(index: number) {
+    this.worlds.forEach(({ planet }) => planet.spec.rings && planet.highlightBand(index));
+    this.lastActive = performance.now();
+  }
+
   private onScroll = () => { this.lastActive = performance.now(); };
   private onVisibility = () => {
     if (!this.started) return;
@@ -277,10 +360,16 @@ export class Engine {
     for (const { planet, from, to } of this.worlds) {
       const visible = planet.ready && this.current > from - 0.97 && this.current < to + 0.97;
       planet.group.visible = visible;
-      if (visible) planet.update(calm ? (planet.group.visible ? 0.02 : 0) : dt, this.sun);
+      if (visible) planet.update(dt, this.sun, cam);
     }
     const holeOn = this.current > STATIONS.length - 1.75;
     this.hole.mesh.visible = holeOn;
+
+    if (this.hover) {
+      const hit = this.pick(this.hover);
+      document.body.style.cursor = !hit ? "" : "ship" in hit ? "pointer" : "grab";
+      this.hover = null;
+    }
 
     this.ship.update(dt, this.time, cam, s.ship, s.shipQuat, this.sun, s.fill, local, calm);
     const fadeIn = Math.min(1, this.intro * 3.2);
@@ -311,7 +400,7 @@ export class Engine {
       const along = A.dot(this.sun);
       if (along < 0) continue;
       const miss = Math.sqrt(Math.max(0, A.lengthSq() - along * along));
-      const r = (planet.group.children[0] as THREE.Mesh<THREE.SphereGeometry>).geometry.parameters.radius;
+      const r = planet.radius;
       v *= THREE.MathUtils.smoothstep(miss, r * 0.99, r * 1.05);
     }
     return v;
@@ -326,6 +415,12 @@ export class Engine {
     cancelAnimationFrame(this.raf);
     removeEventListener("resize", this.resize);
     removeEventListener("pointermove", this.onPointer);
+    removeEventListener("pointerdown", this.onDown);
+    removeEventListener("pointermove", this.onDrag);
+    removeEventListener("pointerup", this.onUp);
+    removeEventListener("pointercancel", this.onUp);
+    document.body.classList.remove("grabbing");
+    document.body.style.cursor = "";
     removeEventListener("scroll", this.onScroll);
     document.removeEventListener("visibilitychange", this.onVisibility);
     this.worlds.forEach((w) => w.planet.dispose());
@@ -340,5 +435,6 @@ export class Engine {
 
 const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2);
 const V = new THREE.Vector3(), A = new THREE.Vector3(), P = new THREE.Vector3();
+const P2 = new THREE.Vector2(), BALL = new THREE.Sphere();
 const Q = new THREE.Quaternion(), E = new THREE.Euler();
 const START_ANGLE: Record<WorldId, number> = { home: 0.6, moon: 0.3, ringed: 0, verdant: 1.2, ice: 0.4, storm: 2.1, ember: 0.9 };

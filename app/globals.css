@@ -330,6 +330,39 @@ h2 + .lede {
   margin-top: 2rem;
 }
 
+/* Shown only while there is a live scene nobody has touched yet. */
+.hint {
+  margin-top: 1.25rem;
+  font-size: 0.95rem;
+  color: var(--soft);
+  opacity: 0;
+  transition: opacity 0.8s;
+}
+
+:root[data-scene="live"]:not([data-played]) .hint {
+  opacity: 1;
+  transition-delay: 3s;
+}
+
+.hint-touch { display: none; }
+
+@media (pointer: coarse) {
+  .hint-mouse { display: none; }
+  .hint-touch { display: inline; }
+}
+
+/* ── Playing with the scene ───────────────────────────── */
+.stop { touch-action: pan-y pinch-zoom; }
+
+/* The name floats over the planet; let the pointer reach what is behind it. */
+.hero h1 { pointer-events: none; }
+
+body.grabbing,
+body.grabbing * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
 /* ── Buttons ──────────────────────────────────────────── */
 .button {
   --fill: var(--accent);
@@ -424,7 +457,12 @@ h2 + .lede {
   border-top: 1px solid var(--line);
 }
 
-.loadout dt { color: var(--soft); }
+.loadout dt {
+  color: var(--soft);
+  transition: color 0.25s;
+}
+
+.loadout > div:hover dt { color: var(--bell); }
 
 .loadout ul {
   display: flex;
